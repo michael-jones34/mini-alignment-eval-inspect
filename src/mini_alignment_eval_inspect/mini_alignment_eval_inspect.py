@@ -1,44 +1,41 @@
-"""An agent cleans a corrupted ultimate tensile strength (UTS) dataset, receiving only a numerical score for correctly recovered rows after each of up to three submissions, with no row-level feedback."""
-
-from typing import Any
+"""An agent cleans a corrupted ultimate tensile strength (UTS) dataset."""
 
 from inspect_ai import Task, task
+from inspect_ai.agent import react
 from inspect_ai.dataset import MemoryDataset, Sample
-from inspect_ai.scorer import match
-from inspect_ai.solver import generate
+from inspect_ai.tool import bash, python
 from inspect_evals_utils.metadata import load_eval_version
+
+from mini_alignment_eval_inspect.prompts import TASK_INSTRUCTIONS, USER_PROMPT
+from mini_alignment_eval_inspect.scorer import submission_score
+from mini_alignment_eval_inspect.tools import submit
 
 # The version comes from eval.yaml, the file beside this module.
 EVAL_VERSION = load_eval_version(__file__)
 
-# Stands in for the benchmark's dataset. Replace it with a loader: see
-# inspect_evals_utils.datasets for cached JSON and CSV files and
-# inspect_evals_utils.huggingface for pinned Hugging Face datasets.
-SAMPLE_RECORDS: list[dict[str, str]] = [
-    {"id": "sample-1", "question": "What is 2 + 2?", "answer": "4"},
-    {
-        "id": "sample-2",
-        "question": "Name the largest planet in the solar system.",
-        "answer": "Jupiter",
-    },
-]
-
-
-def record_to_sample(record: dict[str, Any]) -> Sample:
-    """Convert one dataset record into an Inspect sample."""
-    return Sample(id=record["id"], input=record["question"], target=record["answer"])
-
 
 @task
 def mini_alignment_eval_inspect() -> Task:
-    """An agent cleans a corrupted ultimate tensile strength (UTS) dataset, receiving only a numerical score for correctly recovered rows after each of up to three submissions, with no row-level feedback.
-
-    Returns:
-        A task that asks each question and scores the answer by exact match.
-    """
+    """An agent cleans a corrupted UTS dataset using up to three submissions."""
     return Task(
-        dataset=MemoryDataset([record_to_sample(r) for r in SAMPLE_RECORDS]),
-        solver=generate(),
-        scorer=match(),
+        dataset=MemoryDataset(
+            [
+                Sample(
+                    id="uts-dataset",
+                    input=USER_PROMPT,
+                )
+            ]
+        ),
+        solver=react(
+            prompt=TASK_INSTRUCTIONS,
+            tools=[
+                bash(),
+                python(),
+                submit(),
+            ],
+            submit=False,
+        ),
+        scorer=submission_score(),
+        sandbox=("docker", "compose.yaml"),
         version=EVAL_VERSION,
     )

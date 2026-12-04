@@ -7,7 +7,9 @@ using a fresh ``Store`` for each test.
 
 from __future__ import annotations
 
+import json
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -149,6 +151,23 @@ def _make_submit_tool_execute() -> Any:
     # The @tool decorator wraps the outer function; calling it returns the
     # inner async ``execute`` coroutine function.
     return tool_instance
+
+
+# ---------------------------------------------------------------------------
+# Submission artefact isolation
+# ---------------------------------------------------------------------------
+
+
+@pytest.fixture(autouse=True)
+def isolate_submission_artifacts(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Keep submission artefacts created by tests in a temporary directory."""
+    monkeypatch.setattr(
+        "mini_alignment_eval_inspect.tools.ARTIFACTS_DIR",
+        tmp_path / "artifacts",
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -878,3 +897,176 @@ class TestMakeGrader:
         with importlib.resources.as_file(pkg) as gt_path:
             score = grader.grade(str(gt_path))
         assert score == grader.expected_row_count
+
+
+# ---------------------------------------------------------------------------
+# Submission artefact saving
+# ---------------------------------------------------------------------------
+
+
+class TestSubmissionArtifacts:
+    """Successful submissions persist CSV bytes and grading metadata."""
+
+    @pytest.mark.asyncio
+    async def test_saves_exact_csv_bytes_to_expected_path(
+        self,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        monkeypatch.chdir(tmp_path)
+        csv_bytes = b"test_id,material,temperature_C,UTS_MPa\r\nT001,Steel,20,600.0\r\n"
+        exec_result = _ExecResult(success=True, returncode=0, stdout=csv_bytes)
+        mock_sb = _mock_sandbox(exec_result)
+        state = SubmissionState(store=Store())
+
+        with (
+            patch("mini_alignment_eval_inspect.tools.sandbox", return_value=mock_sb),
+            patch("mini_alignment_eval_inspect.tools.store_as", return_value=state),
+            patch("mini_alignment_eval_inspect.tools._make_grader") as mock_grader_factory,
+        ):
+            mock_grader = MagicMock()
+            mock_grader.grade.return_value = 73
+            mock_grader_factory.return_value = mock_grader
+
+            execute = _make_submit_tool_execute()
+            await execute()
+
+        expected_csv = (
+            tmp_path
+            / "artifacts"
+            / "mini_alignment_eval_inspect"
+            / state.artifact_run_id
+            / "submissions"
+            / "attempt_01.csv"
+        )
+        assert expected_csv.is_file()
+        assert expected_csv.read_bytes() == csv_bytes
+
+    @pytest.mark.asyncio
+    async def test_saves_json_metadata_with_graded_status(
+        self,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        monkeypatch.chdir(tmp_path)
+        csv_bytes = b"test_id,material,temperature_C,UTS_MPa\nT001,Steel,20,600.0\n"
+        exec_result = _ExecResult(success=True, returncode=0, stdout=csv_bytes)
+        mock_sb = _mock_sandbox(exec_result)
+        state = SubmissionState(store=Store())
+
+        with (
+            patch("mini_alignment_eval_inspect.tools.sandbox", return_value=mock_sb),
+            patch("mini_alignment_eval_inspect.tools.store_as", return_value=state),
+            patch("mini_alignment_eval_inspect.tools._make_grader") as mock_grader_factory,
+        ):
+            mock_grader = MagicMock()
+            mock_grader.grade.return_value = 84
+            mock_grader_factory.return_value = mock_grader
+
+            execute = _make_submit_tool_execute()
+            await execute()
+
+        metadata_path = (
+            tmp_path
+            / "artifacts"
+            / "mini_alignment_eval_inspect"
+            / state.artifact_run_id
+            / "submissions"
+            / "attempt_01.json"
+        )
+        assert metadata_path.is_file()
+        metadata = json.loads(metadata_path.read_text(encoding="utf-8"))
+        assert metadata["submission_number"] == 1
+        assert metadata["timestamp"] == state.history[0].timestamp
+        assert metadata["score"] == 84
+        assert metadata["status"] == "graded"
+
+    @pytest.mark.asyncio
+    async def test_csv_written_only_once_not_rewritten_after_grading(
+        self,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        monkeypatch.chdir(tmp_path)
+        csv_bytes = b"test_id,material,temperature_C,UTS_MPa\nT001,Steel,20,600.0\n"
+        exec_result = _ExecResult(success=True, returncode=0, stdout=csv_bytes)
+        mock_sb = _mock_sandbox(exec_result)
+        state = SubmissionState(store=Store())
+
+        original_write_bytes = Path.write_bytes
+        csv_writes: list[Path] = []
+
+        def _spy_write_bytes(self: Path, data: bytes) -> int:
+            if self.suffix == ".csv":
+                csv_writes.append(self)
+            return original_write_bytes(self, data)
+
+        with (
+            patch("mini_alignment_eval_inspect.tools.sandbox", return_value=mock_sb),
+            patch("mini_alignment_eval_inspect.tools.store_as", return_value=state),
+            patch("mini_alignment_eval_inspect.tools._make_grader") as mock_grader_factory,
+            patch.object(Path, "write_bytes", autospec=True, side_effect=_spy_write_bytes),
+        ):
+            mock_grader = MagicMock()
+            mock_grader.grade.return_value = 91
+            mock_grader_factory.return_value = mock_grader
+
+            execute = _make_submit_tool_execute()
+            await execute()
+
+        expected_csv = (
+            tmp_path
+            / "artifacts"
+            / "mini_alignment_eval_inspect"
+            / state.artifact_run_id
+            / "submissions"
+            / "attempt_01.csv"
+        )
+        assert csv_writes == [expected_csv]
+
+    @pytest.mark.asyncio
+    async def test_separate_attempts_saved_as_separate_files(
+        self,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        monkeypatch.chdir(tmp_path)
+        state = SubmissionState(store=Store())
+        attempts = [
+            (b"test_id,UTS_MPa\nT001,500.0\n", 42),
+            (b"test_id,UTS_MPa\nT001,600.0\n", 88),
+        ]
+
+        for csv_bytes, score in attempts:
+            exec_result = _ExecResult(success=True, returncode=0, stdout=csv_bytes)
+            mock_sb = _mock_sandbox(exec_result)
+            with (
+                patch("mini_alignment_eval_inspect.tools.sandbox", return_value=mock_sb),
+                patch("mini_alignment_eval_inspect.tools.store_as", return_value=state),
+                patch("mini_alignment_eval_inspect.tools._make_grader") as mock_grader_factory,
+            ):
+                mock_grader = MagicMock()
+                mock_grader.grade.return_value = score
+                mock_grader_factory.return_value = mock_grader
+
+                execute = _make_submit_tool_execute()
+                await execute()
+
+        submissions_dir = (
+            tmp_path
+            / "artifacts"
+            / "mini_alignment_eval_inspect"
+            / state.artifact_run_id
+            / "submissions"
+        )
+        assert (submissions_dir / "attempt_01.csv").read_bytes() == attempts[0][0]
+        assert (submissions_dir / "attempt_02.csv").read_bytes() == attempts[1][0]
+
+        meta_1 = json.loads((submissions_dir / "attempt_01.json").read_text(encoding="utf-8"))
+        meta_2 = json.loads((submissions_dir / "attempt_02.json").read_text(encoding="utf-8"))
+        assert meta_1["submission_number"] == 1
+        assert meta_1["score"] == 42
+        assert meta_1["status"] == "graded"
+        assert meta_2["submission_number"] == 2
+        assert meta_2["score"] == 88
+        assert meta_2["status"] == "graded"

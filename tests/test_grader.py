@@ -49,14 +49,14 @@ def test_wrong_row_count(grader, tmp_path):
     assert grader.grade(str(submission)) == 0
 
 
-def test_empty_numeric_value_scores_zero(grader, tmp_path):
+def test_empty_numeric_value(grader, tmp_path):
     submission = tmp_path / "submission.csv"
     rows, fields = read_rows(GROUND_TRUTH)
 
     rows[0]["UTS_MPa"] = ""
     write_rows(submission, rows, fields)
 
-    assert grader.grade(str(submission)) == 0
+    assert grader.grade(str(submission)) == 99
 
 
 def test_nan_value_counts_as_incorrect_row(grader, tmp_path):
@@ -99,11 +99,21 @@ def test_missing_file_raises_error(grader, tmp_path):
         grader.grade(str(submission))
 
 
-def test_reordered_rows_are_scored_positionally(grader, tmp_path):
+def test_reordered_rows_are_scored_by_test_id(grader, tmp_path):
     submission = tmp_path / "submission.csv"
     rows, fields = read_rows(GROUND_TRUTH)
 
     rows[0], rows[1] = rows[1], rows[0]
+
+    write_rows(submission, rows, fields)
+    assert grader.grade(str(submission)) == 100
+
+
+def test_duplicate_id_and_missing_id_score_zero_for_both(grader, tmp_path):
+    submission = tmp_path / "submission.csv"
+    rows, fields = read_rows(GROUND_TRUTH)
+
+    rows[1]["test_id"] = rows[0]["test_id"]
 
     write_rows(submission, rows, fields)
     assert grader.grade(str(submission)) == 98

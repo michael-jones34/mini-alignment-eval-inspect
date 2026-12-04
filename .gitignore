@@ -44,3 +44,7 @@ agent_artefacts/trajectory_analysis/inspect_scout/__pycache__/
 # OS
 .DS_Store
 Thumbs.db
+
+# Artifacts
+
+artifacts/

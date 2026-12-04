@@ -28,9 +28,12 @@ from __future__ import annotations
 
 import contextlib
 import importlib.resources
+import json
 import os
 import tempfile
 from datetime import UTC, datetime
+from pathlib import Path
+from uuid import uuid4
 
 from inspect_ai.tool import Tool, ToolError, tool
 from inspect_ai.util import StoreModel, sandbox, store_as
@@ -50,6 +53,9 @@ MAX_SUBMISSIONS = 3
 
 #: Maximum CSV size accepted from the sandbox (10 MiB).
 _MAX_FILE_BYTES = 8 * 1024 * 1024
+
+#: Root directory for evaluation artefacts, relative to the working directory.
+ARTIFACTS_DIR = Path("artifacts")
 
 # ---------------------------------------------------------------------------
 # Python one-liner executed inside the container
@@ -156,6 +162,7 @@ class SubmissionState(StoreModel):
     last_score: int | None = Field(default=None)
     best_score: int = Field(default=0)
     history: list[SubmissionRecord] = Field(default_factory=list)
+    artifact_run_id: str = Field(default_factory=lambda: uuid4().hex)
 
 
 # ---------------------------------------------------------------------------
@@ -168,6 +175,80 @@ def _make_grader() -> Grader:
     pkg = importlib.resources.files("mini_alignment_eval_inspect") / "data" / "ground_truth.csv"
     with importlib.resources.as_file(pkg) as gt_path:
         return Grader(str(gt_path))
+
+
+# ---------------------------------------------------------------------------
+# Write submission metadata
+# ---------------------------------------------------------------------------
+
+
+def _write_submission_metadata(
+    csv_path: Path,
+    submission_number: int,
+    timestamp: str,
+    score: int,
+    status: str,
+) -> None:
+    """Update metadata for a saved submission."""
+    metadata = {
+        "submission_number": submission_number,
+        "timestamp": timestamp,
+        "score": score,
+        "status": status,
+    }
+
+    csv_path.with_suffix(".json").write_text(
+        json.dumps(metadata, indent=2) + "\n",
+        encoding="utf-8",
+    )
+
+
+# ---------------------------------------------------------------------------
+# Save artifacts from a submission
+# ---------------------------------------------------------------------------
+
+
+def _save_submission_artifact(
+    run_id: str,
+    submission_number: int,
+    timestamp: str,
+    csv_bytes: bytes,
+) -> Path:
+    """Save a submission CSV and its metadata outside the agent sandbox.
+
+    Args:
+        run_id: Unique identifier for the evaluation sample.
+        submission_number: 1-based submission index.
+        timestamp: ISO-8601 UTC timestamp of the submission.
+        csv_bytes: Exact bytes retrieved from the agent sandbox.
+        score: Grader score, or None if grading has not completed.
+        status: Current grading status.
+
+    Returns:
+        Path to the saved CSV file.
+    """
+    submission_dir = ARTIFACTS_DIR / "mini_alignment_eval_inspect" / run_id / "submissions"
+    submission_dir.mkdir(parents=True, exist_ok=True)
+
+    csv_path = submission_dir / f"attempt_{submission_number:02d}.csv"
+    csv_path.write_bytes(csv_bytes)
+
+    metadata_path = csv_path.with_suffix(".json")
+    metadata_path.write_text(
+        json.dumps(
+            {
+                "submission_number": submission_number,
+                "timestamp": timestamp,
+                "score": None,
+                "status": "grading",
+            },
+            indent=2,
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+
+    return csv_path
 
 
 # ---------------------------------------------------------------------------
@@ -258,6 +339,14 @@ def submit() -> Tool:
         else:
             csv_bytes = result.stdout.encode("utf-8")
 
+        # Save the exact submission before grading.
+        csv_path = _save_submission_artifact(
+            run_id=state.artifact_run_id,
+            submission_number=state.attempts_used,
+            timestamp=timestamp,
+            csv_bytes=csv_bytes,
+        )
+
         try:
             grader = _make_grader()
             # delete=False + explicit unlink: on Windows a NamedTemporaryFile
@@ -278,6 +367,15 @@ def submit() -> Tool:
             raise RuntimeError(
                 f"Grader infrastructure failure on submission {state.attempts_used}: {exc}"
             ) from exc
+
+        # Save the submission and its completed grading result.
+        _write_submission_metadata(
+            csv_path=csv_path,
+            submission_number=state.attempts_used,
+            timestamp=timestamp,
+            score=score,
+            status="graded",
+        )
 
         # ── Record result ───────────────────────────────────────────────────
         record = SubmissionRecord(

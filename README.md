@@ -147,8 +147,6 @@ Slow tests run with `uv run pytest --runslow`. See [CONTRIBUTING.md](CONTRIBUTIN
 ## Layout
 
 ```text
-## Project layout
-
 `src/mini_alignment_eval_inspect/` – Inspect task, prompts, tools, grader, scorer, dataset and Docker configuration.
 `tests/` – Unit and integration tests.
 `agent_artefacts/` – Agent trajectory analysis artefacts.

@@ -10,8 +10,7 @@ eval_description: An agent cleans a corrupted ultimate tensile strength (UTS) da
 eval_name: mini-alignment-eval-inspect
 github_owner: michael-jones34
 github_username: michael-jones34
-include_examples: true
-include_llm_judge_example: false
+include_examples: false
 layout: single-eval
 license: MIT
 python_version: '3.12'

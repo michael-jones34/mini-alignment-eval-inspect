@@ -17,15 +17,22 @@ Contributed by [@michael-jones34](https://github.com/michael-jones34)
 
 Clone the repository and install dependencies:
 
-    uv sync
+```bash
+uv sync
+make hooks
+```
 
 Configure the required API key in a `.env` file in the repository root. Inspect loads environment variables from this file when running the evaluation. The `.env` file is excluded from version control.
+
+The dev dependencies include the `anthropic` and `openai` SDKs. Inspect needs one package per model provider, so add the package for any other provider with `uv add --dev <package>`; Inspect's error message names the package when it is missing.
 
 ### Running an evaluation
 
 Run the evaluation from the repository root:
 
-    uv run inspect eval src/mini_alignment_eval_inspect/mini_alignment_eval_inspect.py --model openai/gpt-6.2-astra
+```bash
+uv run inspect eval src/mini_alignment_eval_inspect/mini_alignment_eval_inspect.py --model openai/gpt-6.2-astra
+```
 
 Replace the model identifier with any model supported by Inspect and the relevant provider integration.
 
@@ -35,7 +42,9 @@ The evaluation uses an Inspect Docker Compose sandbox. Inspect handles building 
 
 Inspect evaluation logs using:
 
-    uv run inspect view
+```bash
+uv run inspect view
+```
 
 ## Dataset
 
@@ -103,20 +112,9 @@ flowchart TD
     F -->|"Workspace archive<br/>at task cleanup"| K["Workspace artefact"]
 ```
 
-## Getting started
-
-```bash
-uv sync
-uv run pre-commit install
-uv run inspect eval mini_alignment_eval_inspect/mini_alignment_eval_inspect --model anthropic/claude-sonnet-5-5
-uv run inspect view
-```
-
-Put `INSPECT_EVAL_MODEL` and your API keys in a `.env` file (it is git-ignored) to avoid passing `--model` each time.
-
-The dev dependencies include the `anthropic` and `openai` SDKs. Inspect needs one package per model provider, so add the package for any other provider with `uv add --dev <package>`; Inspect's error message names the package when it is missing.
-
 ## Checks and tests
+
+Run the standard checks and test suite with:
 
 ```bash
 make check   # ruff, basedpyright, inspect-evals-lint, generated README sections, pre-commit
@@ -128,32 +126,18 @@ Slow tests run with `uv run pytest --runslow`. See [CONTRIBUTING.md](CONTRIBUTIN
 ## Layout
 
 ```text
-src/mini_alignment_eval_inspect/        the eval: task module, eval.yaml
-tests/test_mini_alignment_eval_inspect.py   its tests
-src/examples/            gpqa, agentic: worked examples, see Examples below
-tests/examples/          their tests
-agent_artefacts/trajectory_analysis/inspect_scout/   Scout scanners for the transcript audit
+## Project layout
+
+`src/mini_alignment_eval_inspect/` – Inspect task, prompts, tools, grader, scorer, dataset and Docker configuration.
+`tests/` – Unit and integration tests.
+`agent_artefacts/` – Agent trajectory analysis artefacts.
+`artifacts/` – Evaluation submission artefacts.
+`logs/` – Evaluation logs.
+`Dockerfile`, `compose.yaml` – Docker sandbox configuration.
+`eval.yaml` – Evaluation configuration.
+`Makefile` – Development commands.
+`pyproject.toml`, `uv.lock` – Project metadata and dependencies.
 ```
-
-## Examples
-
-`src/examples/` holds worked examples that are separate from your eval. They are not registered as a package, so run them by file path:
-
-```bash
-uv run inspect eval src/examples/gpqa/gpqa.py --limit 5
-uv run inspect eval src/examples/agentic/agentic.py                        # ReAct agent, needs Docker
-uv run inspect eval src/examples/agentic/agentic.py -T agent=claude_code   # Claude Code through inspect_swe
-```
-
-When your eval works, commit your changes and remove the examples with `uvx copier update --defaults --data include_examples=false`, then run `uv sync`. The update deletes `src/examples/` and `tests/examples/`, drops the `inspect-swe` dev dependency and the examples line in `AGENTS.md`, and applies any newer template release. An update never changes `README.md`, so delete this section and the two examples lines under Layout by hand.
-
-## Skills
-
-The `inspect-evals` skills (create-eval, investigate-dataset, ensure-test-coverage, read-eval-logs, check-trajectories-workflow, eval-validity-review, eval-report-workflow) come from [Generality-Labs/agent-skills](https://github.com/Generality-Labs/agent-skills).
-
-- Claude Code: open this folder and trust it. The plugin loads from `.claude/settings.json`; skills appear as `/inspect-evals:<name>`.
-- Codex: `codex plugin marketplace add Generality-Labs/agent-skills` then `codex plugin add inspect-evals@generality`, once per machine.
-- Other agents: `npx skills add Generality-Labs/agent-skills --agent <agent>`.
 
 ## Keeping up with the template
 
